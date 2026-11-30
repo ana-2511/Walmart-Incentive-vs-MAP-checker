@@ -1,0 +1,140 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Walmart Incentive MAP Checker</title>
+<style>
+  :root{--ink:#1b2330;--mute:#5d6878;--line:#dfe3ea;--bg:#f5f6f8;--acc:#0b57d0;--bad:#b3261e;--ok:#1e7f4f}
+  *{box-sizing:border-box} body{margin:0;font:14px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;color:var(--ink);background:var(--bg)}
+  header{background:#fff;border-bottom:1px solid var(--line);padding:16px 28px}
+  header h1{margin:0;font-size:18px} header p{margin:2px 0 0;color:var(--mute)}
+  main{max-width:1200px;margin:0 auto;padding:20px 28px 60px;display:grid;gap:16px}
+  .card{background:#fff;border:1px solid var(--line);border-radius:10px;padding:18px 20px}
+  .card h2{margin:0 0 12px;font-size:15px;display:flex;gap:10px;align-items:center}
+  .n{display:inline-grid;place-items:center;width:22px;height:22px;border-radius:50%;background:var(--acc);color:#fff;font-size:12px}
+  .disabled{opacity:.45;pointer-events:none}
+  label{display:block;font-size:12px;color:var(--mute);margin-bottom:4px}
+  input[type=text],select{width:100%;padding:7px 9px;border:1px solid var(--line);border-radius:6px;font:inherit;background:#fff}
+  .grid{display:grid;grid-template-columns:repeat(4,1fr);gap:12px} .grid.g3{grid-template-columns:repeat(3,1fr)}
+  button{background:var(--acc);color:#fff;border:0;border-radius:6px;padding:9px 16px;font:inherit;font-weight:600;cursor:pointer}
+  button.sec{background:#fff;color:var(--acc);border:1px solid var(--acc)}
+  .types label{display:flex;gap:8px;align-items:center;color:var(--ink);font-size:14px;margin:4px 0}
+  .msg{margin-top:10px;font-size:13px} .err{color:var(--bad)} .okm{color:var(--ok)}
+  .stats{display:grid;grid-template-columns:repeat(5,1fr);gap:10px;margin-bottom:14px}
+  .stat{border:1px solid var(--line);border-radius:8px;padding:10px}
+  .stat b{display:block;font-size:20px} .stat span{font-size:12px;color:var(--mute)}
+  .stat.flag b{color:var(--bad)}
+  .tw{max-height:520px;overflow:auto;border:1px solid var(--line);border-radius:8px}
+  table{border-collapse:collapse;width:100%;font-size:13px}
+  th{position:sticky;top:0;background:#f0f2f6;text-align:left;padding:7px 9px;border-bottom:1px solid var(--line);white-space:nowrap}
+  td{padding:6px 9px;border-bottom:1px solid #eef0f4;white-space:nowrap}
+  td.num{text-align:right;font-variant-numeric:tabular-nums} td.neg{color:var(--bad);font-weight:600}
+  .row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+  .spin{display:none;width:16px;height:16px;border:2px solid #c7d3ea;border-top-color:var(--acc);border-radius:50%;animation:r 1s linear infinite}
+  @keyframes r{to{transform:rotate(360deg)}}
+</style>
+</head>
+<body>
+<header><h1>Walmart Incentive MAP Checker</h1><p>Upload the incentives report, filter by incentive type, compare New Price against MAP from Metabase.</p></header>
+<main>
+  <section class="card" id="s1">
+    <h2><span class="n">1</span>Upload Walmart Incentives Report</h2>
+    <input type="file" id="file" accept=".xlsx,.xls">
+    <div class="msg" id="m1"></div>
+  </section>
+
+  <section class="card disabled" id="s2">
+    <h2><span class="n">2</span>Filter incentive type</h2>
+    <div class="types" id="types"></div>
+  </section>
+
+  <section class="card disabled" id="s3">
+    <h2><span class="n">3</span>Metabase source</h2>
+    <div class="grid">
+      <div><label>Database / schema</label><input type="text" id="db"></div>
+      <div><label>Table</label><input type="text" id="tbl"></div>
+      <div style="grid-column:span 2"><label>&nbsp;</label>
+        <div class="row"><button class="sec" id="connect">Connect &amp; load columns</button><div class="spin" id="sp3"></div></div></div>
+    </div>
+    <div class="msg" id="m3"></div>
+    <div class="grid g3" id="mapping" style="margin-top:12px;display:none">
+      <div><label>SKU column</label><select id="c_sku"></select></div>
+      <div><label>MAP price column</label><select id="c_map"></select></div>
+      <div><label>Quantity column</label><select id="c_quantity"></select></div>
+    </div>
+  </section>
+
+  <section class="card disabled" id="s4">
+    <h2><span class="n">4</span>Run check</h2>
+    <div class="row"><button id="run">Find SKUs where MAP &gt; New Price</button><div class="spin" id="sp4"></div>
+      <button class="sec" id="dl" style="display:none">Download MAP &gt; New Price SKUs</button>
+      <button class="sec" id="dlfull" style="display:none">Download full worked sheet</button></div>
+    <div class="msg" id="m4"></div>
+    <div id="res" style="margin-top:14px"></div>
+  </section>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+let token = null;
+const KEYS = ['sku','map','quantity'];
+const on = id => $(id).classList.remove('disabled');
+const msg = (id, t, cls='') => { $(id).className = 'msg ' + cls; $(id).textContent = t; };
+const spin = (id, v) => $(id).style.display = v ? 'inline-block' : 'none';
+async function api(path, body){
+  const r = await fetch(path, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)});
+  const txt = await r.text(); let j; try{ j = JSON.parse(txt); }catch(_){ throw new Error(`Server error ${r.status}: ` + txt.replace(/<[^>]+>/g,' ').replace(/\s+/g,' ').trim().slice(0,300)); }
+  if(!r.ok) throw new Error(j.error || r.statusText); return j;
+}
+fetch('/api/config').then(r=>r.json()).then(c=>{ $('db').value=c.database; $('tbl').value=c.table;
+  if(!c.url||!c.user||!c.has_password) msg('m3','Metabase URL / user / password missing in .env','err'); });
+
+$('file').onchange = async e => {
+  const f = e.target.files[0]; if(!f) return;
+  msg('m1','Reading report…'); const fd = new FormData(); fd.append('file', f);
+  const r = await fetch('/api/upload',{method:'POST',body:fd}); const j = await r.json();
+  if(!r.ok){ msg('m1', j.error, 'err'); return; }
+  token = j.token; msg('m1', `${j.rows.toLocaleString()} incentive rows loaded.`, 'okm');
+  $('types').innerHTML = Object.entries(j.types).map(([t,n]) =>
+    `<label><input type="checkbox" value="${t}" ${/walmart funded/i.test(t)?'checked':''}> ${t} <span style="color:var(--mute)">(${n.toLocaleString()})</span></label>`).join('');
+  on('s2'); on('s3');
+};
+
+$('connect').onclick = async () => {
+  spin('sp3',1); msg('m3','Logging in to Metabase…');
+  try{
+    const j = await api('/api/columns',{database:$('db').value, table:$('tbl').value});
+    KEYS.forEach(k => { $('c_'+k).innerHTML = '<option value="">— choose —</option>' +
+      j.fields.map(f=>`<option ${f===j.guess[k]?'selected':''}>${f}</option>`).join(''); });
+    $('mapping').style.display='grid'; msg('m3', `Connected: ${j.table} (${j.fields.length} columns). Check the column picks below.`, 'okm'); on('s4');
+  }catch(e){ msg('m3', e.message, 'err'); } finally{ spin('sp3',0); }
+};
+
+const money = v => v==null ? '' : '$' + Number(v).toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2});
+$('run').onclick = async () => {
+  const types = [...document.querySelectorAll('#types input:checked')].map(i=>i.value);
+  if(!types.length){ msg('m4','Pick at least one incentive type.','err'); return; }
+  const mapping = Object.fromEntries(KEYS.map(k=>[k,$('c_'+k).value]));
+  spin('sp4',1); $('dl').style.display='none'; $('dlfull').style.display='none'; $('res').innerHTML=''; msg('m4','Pulling MAP & quantity from Metabase (single bulk export)…');
+  try{
+    const j = await api('/api/run',{token, types, mapping, database:$('db').value, table:$('tbl').value});
+    const s = j.summary; msg('m4',`Done. Metabase fetch took ${s['Metabase fetch time (s)']}s.`,'okm');
+    const st = [['SKUs after filter',s['SKUs after filter']],['Found in Metabase',s['Found in Metabase']],
+      ['Not in Metabase',s['Not found in Metabase']],['MAP blank',s['Found but MAP blank']],['MAP > New Price',s['MAP > New Price (flagged)'],'flag']];
+    let h = '<div class="stats">' + st.map(([a,b,c])=>`<div class="stat ${c||''}"><b>${Number(b).toLocaleString()}</b><span>${a}</span></div>`).join('') + '</div>';
+    const money_cols = ['New Price','MAP','MAP - New Price'];
+    h += '<div class="tw"><table><thead><tr>' + j.columns.map(c=>`<th>${c}</th>`).join('') + '</tr></thead><tbody>';
+    h += j.rows.map(r => '<tr>' + r.map((v,i) => { const c=j.columns[i];
+      if(money_cols.includes(c)) return `<td class="num ${c==='MAP - New Price'?'neg':''}">${money(v)}</td>`;
+      if(c==='% Below MAP') return `<td class="num">${v==null?'':(v*100).toFixed(1)+'%'}</td>`;
+      if(c==='Quantity') return `<td class="num">${v??''}</td>`;
+      return `<td>${v??''}</td>`; }).join('') + '</tr>').join('');
+    h += '</tbody></table></div>';
+    if(j.rows.length < s['MAP > New Price (flagged)']) h += `<p class="msg">Showing first ${j.rows.length}; the Excel file has all rows.</p>`;
+    $('res').innerHTML = h; $('dl').style.display='inline-block'; $('dlfull').style.display='inline-block';
+  }catch(e){ msg('m4', e.message, 'err'); } finally{ spin('sp4',0); }
+};
+$('dl').onclick = () => location.href = '/api/download/' + token + '/flagged';
+$('dlfull').onclick = () => location.href = '/api/download/' + token + '/full';
+</script>
+</body>
+</html>
